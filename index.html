@@ -965,7 +965,7 @@
         $('bMoney').textContent = r.low === r.high ? fmt(r.low) : `${fmt(r.low)} – ${fmt(r.high)}`;
         $('bMoney').classList.toggle('range', r.low !== r.high);
         $('bNote').textContent = r.under1
-            ? 'Đóng chưa đủ 1 năm: nhận lại số tiền đã đóng vào quỹ hưu trí (22% tiền lương)'
+            ? `Đóng chưa đủ 1 năm: nhận lại số tiền đã đóng vào quỹ hưu trí (${r.mixedRate ? 'theo tỷ lệ đóng từng năm' : '22% tiền lương'})`
             : `${r.factor} tháng × lương bình quân`;
         $('bTime').textContent = durText(r.T);
         $('bAvg').textContent = fmt(r.avg);

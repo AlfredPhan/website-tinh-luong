@@ -130,12 +130,17 @@
         .period-head { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
         .period-head b { white-space: nowrap; font-size: .9rem; }
         .period-head input { flex: 1; min-width: 0; min-height: 38px; padding: 6px 10px; }
-        .period-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        /* minmax(0, …) so iOS month pickers can shrink instead of overflowing the card */
+        .period-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+        .period-grid > * { min-width: 0; }
+        .period-grid label { margin: 0; }
+        .period-grid label input { margin-top: 6px; }
+        #tab-bhxh .stats { grid-template-columns: 1fr 1fr; }
         .period-grid .full { grid-column: 1 / -1; }
         .check { display: flex; align-items: center; gap: 8px; font-size: .88rem; color: var(--text); cursor: pointer; }
         .check input { width: 20px; height: 20px; min-height: 20px; padding: 0; flex-shrink: 0;
                        -webkit-appearance: checkbox; appearance: auto; accent-color: var(--primary); }
-        input:disabled { opacity: .6; }
+        input:disabled { opacity: 1; color: var(--muted); -webkit-text-fill-color: var(--muted); background: var(--off); }
         .result .money.range { font-size: 1.6rem; }
         .elig { list-style: none; padding: 0; margin: 14px 0 0; text-align: left; font-size: .88rem; line-height: 1.5; }
         .elig li { display: flex; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); }
@@ -187,9 +192,14 @@
             .cal-head .info { font-size: .78rem; }
             .tab { font-size: .8rem; padding: 6px 4px; }
             .result .money.range { font-size: 1.3rem; }
+            /* The original-wage column is optional detail; hide it so the adjusted column fits */
+            .tbl th:nth-child(4), .tbl td:nth-child(4) { display: none; }
+            .tbl th, .tbl td { padding: 6px 4px; }
         }
         @media (max-width: 360px) {
             .day small { display: none; }
+            .tab-ic { display: none; }
+            .tab { white-space: nowrap; }
         }
     </style>
 </head>
@@ -230,9 +240,9 @@
     </div>
 
     <div class="tabs" role="tablist">
-        <button class="tab active" data-tab="salary" role="tab">💰 Tính lương</button>
-        <button class="tab" data-tab="expense" role="tab">🧾 Chi tiêu</button>
-        <button class="tab" data-tab="bhxh" role="tab">🛡️ BHXH 1 lần</button>
+        <button class="tab active" data-tab="salary" role="tab"><span class="tab-ic">💰 </span>Tính lương</button>
+        <button class="tab" data-tab="expense" role="tab"><span class="tab-ic">🧾 </span>Chi tiêu</button>
+        <button class="tab" data-tab="bhxh" role="tab"><span class="tab-ic">🛡️ </span>BHXH 1 lần</button>
     </div>
 
     <section id="tab-salary">
@@ -399,7 +409,7 @@
             <div class="stat"><b id="bTime">—</b><span>Tổng thời gian đóng</span></div>
             <div class="stat"><b id="bAvg">0 ₫</b><span>Lương bình quân (đã trượt giá)</span></div>
             <div class="stat"><b id="bYears">—</b><span>Số tháng lương được hưởng</span></div>
-            <div class="stat"><b id="bFile">—</b><span>Nộp hồ sơ sớm nhất</span></div>
+            <div class="stat"><b id="bFile">—</b><span id="bFileLbl">Nộp hồ sơ sớm nhất</span></div>
         </div>
         <ul class="elig" id="bElig"></ul>
     </div>
@@ -428,7 +438,8 @@
 <script>
     const $ = id => document.getElementById(id);
     const DOW = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
-    const fmt = n => Math.round(n).toLocaleString('vi-VN') + ' ₫';
+    // Non-breaking space keeps "₫" on the same line as the number
+    const fmt = n => Math.round(n).toLocaleString('vi-VN') + ' ₫';
     const today = new Date();
     // days[dateNumber] = 0 | 0.5 | 1 for the selected month
     let days = {};
@@ -725,7 +736,17 @@
             4.91, 4.65, 4.50, 4.18, 4.01, 4.07, 4.09, 3.94, 3.81, 3.54, 3.27, 3.05, 2.81, 2.29, 2.14, 1.96,
             1.65, 1.51, 1.42, 1.36, 1.36, 1.32, 1.28, 1.23, 1.20, 1.16, 1.14, 1.11, 1.07, 1.03, 1.00, 1.00]) },
     };
-    const PENSION_FUND_RATE = 0.22; // 8% employee + 14% employer into quỹ hưu trí, tử tuất
+    // Rate paid into quỹ hưu trí, tử tuất: 8% employee + 14% employer from 2014;
+    // it stepped up under Luật BHXH 2006 Điều 91–92 (16% 2007–09, 18% 2010–11, 20% 2012–13)
+    const fundRate = y => y < 2010 ? 0.16 : y < 2012 ? 0.18 : y < 2014 ? 0.20 : 0.22;
+    const YM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+    // Accepts "2022-06", "06/2022", "6/2022", "tháng 6/2022" (desktop Safari/Firefox show month inputs as text)
+    const normYm = s => {
+        s = String(s || '').trim();
+        if (YM_RE.test(s)) return s;
+        const m = s.match(/(\d{1,2})\s*[\/\-.]\s*(\d{4})/);
+        return m && +m[1] >= 1 && +m[1] <= 12 ? `${m[2]}-${pad(+m[1])}` : s;
+    };
 
     const ymOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
     const ymAdd = (ym, n) => {
@@ -756,8 +777,10 @@
         periods.forEach((p, i) => {
             const end = p.ongoing ? nowYm : p.to;
             if (!p.from || !end) return errors.push(`Giai đoạn ${i + 1}: chưa nhập đủ tháng bắt đầu / kết thúc.`);
-            if (end < p.from) return errors.push(`Giai đoạn ${i + 1}: tháng kết thúc trước tháng bắt đầu.`);
+            if (!YM_RE.test(p.from) || !YM_RE.test(end)) return errors.push(`Giai đoạn ${i + 1}: tháng không đúng định dạng (VD: 06/2022).`);
             if (p.from > nowYm) return errors.push(`Giai đoạn ${i + 1}: tháng bắt đầu ở tương lai.`);
+            if (end < p.from) return errors.push(`Giai đoạn ${i + 1}: tháng kết thúc trước tháng bắt đầu.`);
+            if (end > nowYm) return errors.push(`Giai đoạn ${i + 1}: tháng kết thúc ở tương lai. Nếu vẫn đang làm, hãy tích "Đang đóng ở đây".`);
             if (!p.salary) return errors.push(`Giai đoạn ${i + 1}: chưa nhập mức lương đóng BHXH.`);
             for (let ym = p.from; ym <= end; ym = ymAdd(ym, 1)) {
                 if (months.has(ym)) overlap = true;
@@ -778,12 +801,13 @@
         const table = pickTable(claimYear, custom);
 
         const byYear = {};
-        let sumN = 0, sumA = 0, pre = 0;
+        let sumN = 0, sumA = 0, paidN = 0, paidA = 0, pre = 0;
         list.forEach(ym => {
             const y = Number(ym.slice(0, 4)), s = months.get(ym), k = table.k(y);
             const row = byYear[y] = byYear[y] || { year: y, months: 0, k, sumN: 0, sumA: 0 };
             row.months++; row.sumN += s; row.sumA += s * k;
             sumN += s; sumA += s * k;
+            paidN += s * fundRate(y); paidA += s * k * fundRate(y);
             if (y < 2014) pre++;
         });
         const T = list.length, avg = sumA / T;
@@ -795,8 +819,11 @@
             // The law does not say whether wages here are CPI-adjusted, so both readings are shown.
             res.under1 = true;
             res.cap = 2 * avg;
-            res.low = Math.round(Math.min(PENSION_FUND_RATE * sumN, res.cap));
-            res.high = Math.round(Math.min(PENSION_FUND_RATE * sumA, res.cap));
+            res.paidN = paidN; res.paidA = paidA;
+            res.mixedRate = pre > 0;
+            res.before2007 = list[0] < '2007-01';
+            res.low = Math.round(Math.min(paidN, res.cap));
+            res.high = Math.round(Math.min(paidA, res.cap));
         } else {
             // Điều 70 khoản 3 điểm a, b: odd pre-2014 months move into the from-2014 period
             res.preYears = Math.floor(pre / 12);
@@ -839,14 +866,14 @@
             <div class="period" data-id="${p.id}">
                 <div class="period-head">
                     <b>GĐ ${i + 1}</b>
-                    <input data-f="note" value="${esc(p.note || '')}" placeholder="Tên công ty (không bắt buộc)" maxlength="80">
+                    <input data-f="note" value="${esc(p.note || '')}" placeholder="Tên công ty" maxlength="80" aria-label="Tên công ty">
                     <button class="del" data-del="${p.id}" aria-label="Xoá giai đoạn">✕</button>
                 </div>
                 <div class="period-grid">
-                    <div><label>Từ tháng</label><input type="month" data-f="from" value="${p.from || ''}"></div>
-                    <div><label>Đến tháng</label><input type="month" data-f="to" value="${p.ongoing ? nowYm() : p.to || ''}" ${p.ongoing ? 'disabled' : ''}></div>
-                    <div class="full"><label>Tiền lương đóng BHXH / tháng</label>
-                        <input data-f="salary" inputmode="numeric" placeholder="VD: 4.800.000" value="${p.salary ? p.salary.toLocaleString('vi-VN') : ''}"></div>
+                    <label>Từ tháng<input type="month" data-f="from" max="${nowYm()}" placeholder="MM/YYYY" value="${esc(p.from || '')}"></label>
+                    <label>Đến tháng<input type="month" data-f="to" max="${nowYm()}" placeholder="MM/YYYY" value="${esc(p.ongoing ? nowYm() : p.to || '')}" ${p.ongoing ? 'disabled' : ''}></label>
+                    <label class="full">Tiền lương đóng BHXH / tháng
+                        <input data-f="salary" inputmode="numeric" placeholder="VD: 4.800.000" value="${p.salary ? p.salary.toLocaleString('vi-VN') : ''}"></label>
                     <label class="check full"><input type="checkbox" data-f="ongoing" ${p.ongoing ? 'checked' : ''}>
                         Đang đóng ở đây (tự tính đến tháng hiện tại)</label>
                 </div>
@@ -866,9 +893,11 @@
             p.ongoing = el.checked;
             const to = row.querySelector('[data-f="to"]');
             to.disabled = p.ongoing;
-            if (p.ongoing) to.value = nowYm();
-            else { p.to = p.to || nowYm(); to.value = p.to; }
-        } else p[f] = el.value;
+            // A period that was ongoing until now ends this month when unticked
+            if (p.ongoing) p.to = null; else p.to = nowYm();
+            to.value = nowYm();
+        } else if (f === 'from' || f === 'to') p[f] = normYm(el.value);
+        else p[f] = el.value;
         savePeriods();
         computeBhxh();
     }
@@ -882,12 +911,16 @@
     });
 
     $('addPeriod').onclick = () => {
+        // A new period is usually the new job: it starts this month and keeps counting.
+        // Gaps between jobs are not filled in; the user adjusts "Từ tháng" if needed.
         const now = nowYm();
+        const prev = ymAdd(now, -1);
         const last = bhxhPeriods[bhxhPeriods.length - 1];
-        const lastEnd = last && (last.ongoing ? now : last.to);
-        const from = lastEnd ? ymAdd(lastEnd, 1) : now;
-        const ongoing = from <= now;
-        bhxhPeriods.push({ id: Date.now(), from: ongoing ? from : now, to: ongoing ? null : now, ongoing,
+        bhxhPeriods.forEach(p => {
+            if (p.ongoing) { p.ongoing = false; p.to = p.from > prev ? p.from : prev; }
+        });
+        const taken = bhxhPeriods.some(p => p.to >= now);
+        bhxhPeriods.push({ id: Date.now(), from: taken ? '' : now, to: null, ongoing: !taken,
                            salary: last ? last.salary : 0, note: '' });
         savePeriods(); renderPeriods(); computeBhxh();
     };
@@ -936,8 +969,9 @@
             : `${r.factor} tháng × lương bình quân`;
         $('bTime').textContent = durText(r.T);
         $('bAvg').textContent = fmt(r.avg);
-        $('bYears').textContent = r.under1 ? 'Dưới 1 năm' : String(r.factor).replace('.', ',') + ' tháng';
-        $('bFile').textContent = r.ongoing ? 'Sau khi nghỉ 12 th.' : ymText(r.fileFrom);
+        $('bYears').textContent = r.under1 ? '≤ 2 tháng' : String(r.factor).replace('.', ',') + ' tháng';
+        $('bFile').textContent = ymText(r.fileFrom);
+        $('bFileLbl').textContent = r.ongoing ? 'Nộp sớm nhất (nếu nghỉ việc ngay)' : 'Nộp hồ sơ sớm nhất';
 
         // Eligibility, recomputed from today's date every time
         const monthsLeft = (() => { const [a, b] = [r.fileFrom, now].map(s => s.split('-').map(Number)); return (a[0] - b[0]) * 12 + a[1] - b[1]; })();
@@ -947,7 +981,7 @@
                 : ['❌', 'Bắt đầu đóng từ 01/07/2025 trở đi: không được rút 1 lần khi nghỉ việc (chỉ được trong trường hợp đặc biệt như ra nước ngoài định cư, bệnh hiểm nghèo...).'],
             r.under20 ? ['✅', `Đóng chưa đủ 20 năm (${durText(r.T)}).`] : ['❌', 'Đã đóng đủ 20 năm: không được rút 1 lần, chờ hưởng lương hưu.'],
             r.ongoing
-                ? ['⏳', `Bạn đang đóng BHXH. Sau khi nghỉ việc phải đủ 12 tháng không đóng BHXH mới được nộp hồ sơ. Nếu nghỉ sau tháng ${ymText(now)} thì sớm nhất nộp từ tháng ${ymText(r.fileFrom)}.`]
+                ? ['⏳', `Bạn đang đóng BHXH. Sau khi nghỉ việc phải đủ 12 tháng không đóng BHXH mới được nộp hồ sơ. Nếu tháng ${ymText(now)} là tháng đóng cuối cùng (nghỉ việc ngay) thì sớm nhất nộp từ tháng ${ymText(r.fileFrom)}; nghỉ muộn hơn bao nhiêu tháng thì lùi lại bấy nhiêu tháng.`]
                 : monthsLeft <= 0
                     ? ['✅', `Đã đủ 12 tháng không đóng BHXH (đóng đến tháng ${ymText(r.last)}). Bạn có thể nộp hồ sơ ngay.`]
                     : ['⏳', `Đóng đến tháng ${ymText(r.last)}: sớm nhất nộp hồ sơ từ tháng ${ymText(r.fileFrom)} (còn ${monthsLeft} tháng).`],
@@ -960,11 +994,15 @@
             `Lương bình quân = tổng lương đã nhân hệ số trượt giá ÷ số tháng = ${fmt(r.sumA)} ÷ ${r.T} = <b>${fmt(r.avg)}</b>.`,
         ];
         if (r.under1) {
+            const rate = r.mixedRate ? 'tỷ lệ đóng quỹ hưu trí từng năm' : '22%';
             lines.push(
-                `Đóng chưa đủ 12 tháng nên mức hưởng = 22% × tổng tiền lương đã đóng, tối đa 2 × ${fmt(r.avg)} = <b>${fmt(r.cap)}</b>.`,
-                `• Theo lương gốc: 22% × ${fmt(r.sumN)} = ${fmt(PENSION_FUND_RATE * r.sumN)} → <b>${fmt(r.low)}</b>`,
-                `• Theo lương đã nhân hệ số trượt giá: 22% × ${fmt(r.sumA)} = ${fmt(PENSION_FUND_RATE * r.sumA)} → <b>${fmt(r.high)}</b>`,
+                `Đóng chưa đủ 12 tháng nên mức hưởng = số tiền đã đóng vào quỹ hưu trí (${rate} × tiền lương), tối đa 2 × ${fmt(r.avg)} = <b>${fmt(r.cap)}</b>.`,
+                `• Theo lương gốc: ${r.mixedRate ? '' : '22% × ' + fmt(r.sumN) + ' = '}${fmt(r.paidN)} → <b>${fmt(r.low)}</b>`,
+                `• Theo lương đã nhân hệ số trượt giá: ${r.mixedRate ? '' : '22% × ' + fmt(r.sumA) + ' = '}${fmt(r.paidA)} → <b>${fmt(r.high)}</b>`,
                 `Luật chưa ghi rõ phần này dùng lương gốc hay lương đã trượt giá, nên kết quả là một khoảng. Đóng đủ 12 tháng trở lên sẽ ra 1 con số duy nhất.`);
+            if (r.mixedRate)
+                lines.push(`Tháng trước 2014 tính theo tỷ lệ đóng quỹ hưu trí lúc đó: 16% (2007–2009), 18% (2010–2011), 20% (2012–2013).` +
+                    (r.before2007 ? ' Tháng trước 2007 đang tạm tính 16%, nên hỏi lại cơ quan BHXH.' : ''));
         } else {
             const parts = [];
             if (r.preYears) parts.push(`${r.preYears} năm trước 2014 × 1,5`);
@@ -989,14 +1027,17 @@
         // Coefficient table info; only rebuild the inputs when the set of years changes so typing isn't interrupted
         $('coefSource').innerHTML = `Năm duyệt: <b>${r.claimYear}</b> · Bảng hệ số: <b>${esc(r.table.source)}</b>` +
             (r.table.edited ? ' (đã sửa tay)' : '');
-        $('coefWarn').innerHTML = r.table.provisional
-            ? `<div class="warn-box">⚠️ BHXH Việt Nam chưa công bố bảng hệ số trượt giá cho năm ${r.claimYear}. Đang tạm tính theo bảng năm ${r.table.tableYear}. Khi có bảng mới (thường vào đầu năm), bạn có thể sửa hệ số ở mục bên dưới.</div>`
-            : '';
+        const minClaim = Math.max(Number(now.slice(0, 4)), Number(r.fileFrom.slice(0, 4)));
+        $('coefWarn').innerHTML = (r.table.provisional
+            ? `<div class="warn-box">⚠️ BHXH Việt Nam chưa công bố bảng hệ số trượt giá cho năm ${r.claimYear}. Đang tạm tính theo bảng năm ${r.table.tableYear}; hệ số chính thức của năm sau thường cao hơn một chút nên số tiền thật có thể nhỉnh hơn. Khi có bảng mới (thường vào đầu năm), bạn có thể sửa hệ số ở mục bên dưới.</div>`
+            : '') + (r.claimYear < minClaim
+            ? `<div class="warn-box">⚠️ Năm duyệt đã chọn (${r.claimYear}) sớm hơn thời điểm được nộp hồ sơ (${ymText(r.fileFrom)}), kết quả chỉ để tham khảo.</div>`
+            : '');
         const sig = r.claimYear + ':' + r.years.map(y => y.year).join(',');
         if (sig !== coefSig) {
             coefSig = sig;
             $('coefGrid').innerHTML = r.years.map(y => `<label>Năm ${y.year}
-                <input data-year="${y.year}" data-claim="${r.claimYear}" inputmode="decimal" value="${y.k.toFixed(2)}"></label>`).join('');
+                <input data-year="${y.year}" data-claim="${r.claimYear}" inputmode="decimal" value="${y.k.toFixed(2).replace('.', ',')}"></label>`).join('');
         }
     }
 
@@ -1149,9 +1190,13 @@
 
     // Everything is derived from today's date; reload when the day changes so a page left open stays current
     const dayKey = today.toDateString();
+    // Edits are already in localStorage and the next load syncs, so a running sync needn't block the reload;
+    // only an unsaved draft or a focused field does
     const reloadIfNewDay = () => {
-        if (new Date().toDateString() !== dayKey && !syncing && !document.activeElement.matches('input, select'))
-            location.reload();
+        if (new Date().toDateString() === dayKey) return;
+        if (document.activeElement.matches('input, select')) return;
+        if (['expAmount', 'expNote', 'syncToken'].some(id => $(id).value.trim())) return;
+        location.reload();
     };
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reloadIfNewDay(); });
     setInterval(reloadIfNewDay, 60000);
